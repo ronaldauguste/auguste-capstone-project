@@ -564,10 +564,10 @@ mod2_coefficients |>
   cols_label(
     term = "Predictor",
     estimate = "Estimate",
-    std.error = "SE",
+    std.error = md("*SE*"),
     conf.low = "95% CI lower",
     conf.high = "95% CI upper",
-    p.value = "*p*"
+    p.value = md("*p*")
   ) |>
   fmt_number(
     columns = c(
