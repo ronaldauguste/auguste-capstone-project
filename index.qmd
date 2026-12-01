@@ -1,0 +1,652 @@
+---
+title: "Is ADHD Knowledge 'Low' in Trinidad & Tobago?"
+subtitle: "Parent and Teacher ADHD Knowledge Across Fourteen Countries"
+author: "Ronald Auguste"
+bibliography: references.bib
+csl: apa.csl
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: show
+    code-tools: true
+    embed-resources: true
+    theme: cosmo
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+
+library(tidyverse)
+library(broom)
+library(performance)
+library(gt)
+library(psych)
+library(patchwork)
+library(janitor)
+library(ggthemes)
+library(ggeffects)
+library(interactions)
+library(emmeans)
+library(ggsignif)
+
+#loading data
+Complete_ADHD_Knowledge <- read_csv("./Complete_ADHD_Knowledge.csv", na = "NA")
+
+#Data cleaning
+Complete_ADHD_Knowledge <- Complete_ADHD_Knowledge |>   #removing people who didn't answer anything
+  filter(Knowledge_Total > 0) |>                        #no participants genuinely got nothing correct
+  filter(!is.na(Age))
+
+
+
+#converting categorical variables from character to factors
+Complete_ADHD_Knowledge <- Complete_ADHD_Knowledge |> 
+  mutate(
+    Gender = as_factor(Gender) |> 
+      fct_relevel(c("Female", "Male", "Other Gender")),
+    Role = as_factor(Role) |> 
+      fct_relevel(c("parent", "teacher")),
+    Country_Residence = as_factor(Country_Residence) |> 
+      fct_infreq()
+  )
+
+#Using total n >= 20 per country. 
+
+Complete_Knowledge_high_n <- Complete_ADHD_Knowledge |>
+  filter(n() >= 20, .by = Country_Residence) |>
+  droplevels()     #droplevels() is important to remove the empty countries from later effects coding
+
+
+#Items for inline reporting
+n_original <- nrow(Complete_ADHD_Knowledge)
+n <- nrow(Complete_Knowledge_high_n)
+n_countries_original <- nlevels(Complete_ADHD_Knowledge$Country_Residence)
+n_countries <- nlevels(Complete_Knowledge_high_n$Country_Residence)
+n_female <- sum(Complete_Knowledge_high_n$Gender == "Female")
+n_male <- sum(Complete_Knowledge_high_n$Gender == "Male")
+n_othergender <- sum(Complete_Knowledge_high_n$Gender == "Other Gender")
+grand_mean <- mean(Complete_Knowledge_high_n$Knowledge_Corr_Percent, na.rm = TRUE)
+
+#Formats numbers without a leading zero (0.123 -> .123); NA becomes a dash
+no_lead <- function(x, digits = 3) {
+  out <- sub("^(-?)0\\.", "\\1.", sprintf(paste0("%.", digits, "f"), x))
+  ifelse(is.na(x), "—", out)
+}
+
+#Internal consistency of the 26 common knowledge items (item 26 = stimulant-addiction item, excluded)
+knowledge_alpha <- Complete_Knowledge_high_n |>
+  select(Knowledge_Score01:Knowledge_Score27) |>
+  psych::alpha()
+
+#During in-console data inspection, one person entered Age as 5. Assuming they meant 50...
+Complete_Knowledge_high_n <- Complete_Knowledge_high_n |> 
+  mutate(
+    Age = case_when(
+      Age == 5 ~ 50,
+      .default = Age)
+    )         #could have used if_else too
+
+#Creating centered age variable for ease of interpretation in later models
+Complete_Knowledge_high_n <- Complete_Knowledge_high_n |> 
+  mutate(Age_centered = Age - mean(Age, na.rm = TRUE)) |> 
+  relocate(Age_centered, .after = Age)
+```
+
+## Introduction
+Attention-Deficit/Hyperactivity Disorder (ADHD) is a neurodevelopmental condition characterized by impairing levels of inattention, hyperactivity, and impulsivity [@apa2022], affecting approximately 3%–7% of children worldwide [@polanczyk2007; @sayal2018; @thomas2015]. Because no clinically useful biomarker exists for ADHD, diagnosis relies primarily on behavioural observations across multiple settings, typically at home and at school [@apa2022; @faraone2021]. Parents and teachers are the adults best positioned to observe children in both settings, so timely diagnosis and treatment depend largely on whether they recognize ADHD-related behaviours as possible indicators of an underlying condition [@wright2015; @mckenna2024]. Such recognition presupposes at least some accurate knowledge about ADHD.
+
+In Trinidad & Tobago, as elsewhere in Latin America and the Caribbean, ADHD is thought to be widely undiagnosed and undertreated [@polanczyk2008]. Limited knowledge about ADHD may be one contributor. In the first study of its kind in Trinidad & Tobago, @youssef2015 found that teachers answered fewer than half of the items on a 26-item ADHD knowledge questionnaire correctly, and more often selected "don't know" than an incorrect answer. The authors noted that these scores were similar to those reported in South Africa and Sri Lanka [@perold2010; @rodrigo2011]. More recently, our comparison of parents and teachers in Trinidad & Tobago and Canada [@auguste_submitted] found that Trinidadian and Tobagonian participants more strongly attributed ADHD-related behaviours to indiscipline and low motivation, and demonstrated markedly lower ADHD knowledge, than Canadian participants. Country differences in these attributions were attenuated when ADHD knowledge was controlled, suggesting that what parents and teachers know about ADHD is closely linked to how they interpret children's behaviour.
+
+That comparison, however, had an important limitation. Canada is considered highly receptive to biomedical interpretations of children's behaviour, and Canadian parents and teachers readily associate hyperactivity, impulsivity, and inattention with ADHD, even relative to other high-income countries [@brault2023; @malacrida2018]. A two-country comparison therefore cannot establish whether ADHD knowledge in Trinidad & Tobago is low in a broad sense, or only appears low against an unusually high benchmark. Situating Trinidad & Tobago within a wider cross-section of countries addresses this ambiguity, and in turn informs whether targeted ADHD literacy initiatives for parents and teachers in Trinidad & Tobago are warranted.
+
+The present study combined our Trinidad & Tobago and Canada data with comparable data collected by researchers at RMIT University, allowing ADHD knowledge among parents and teachers to be compared across `r n_countries` countries. We addressed three research questions:
+
+1. Does ADHD knowledge differ across countries, and how does Trinidad & Tobago compare with the cross-country average?
+2. Does ADHD knowledge differ between parents and teachers, after accounting for country?
+3. Is age associated with ADHD knowledge, and does this association differ across countries?
+
+Based on @youssef2015 and our previous findings [@auguste_submitted], we hypothesized that ADHD knowledge in Trinidad & Tobago would be lower than the cross-country average. Our previous study found no within-country differences in knowledge between parents and teachers [@auguste_submitted]. Based on profession-specific training with increased exposure to biomedical concepts, it may be the case that teachers are more knowledgeable about ADHD than parents on average. Prior studies have found no association between age and ADHD knowledge among teachers [@kos2004; @youssef2015]. However, the interpretation of hyperactivity, impulsivity and inattention through a biomedical lens is a relatively new phenomenon [@bergey2018], so younger parents and teachers may be more familiar with the concept of 'ADHD' than their older counterparts. Research question 3 was therefore treated as exploratory.
+
+## Methods
+### Participants
+Data were drawn from two sources. The first was our previous study of parents and teachers in Trinidad & Tobago and Canada [@auguste_submitted], in which participants were recruited through direct advertising to parent and teacher groups and completed an online survey hosted on Qualtrics. Ethics approval for that study was granted by research ethics boards in both countries. The second was a multi-country dataset of parents and teachers collected by researchers at RMIT University, which included additional participants from Canada.
+
+Participants with a knowledge score of zero, indicating that they had not responded to the knowledge items, and participants with missing age data were excluded. To ensure that each country's mean knowledge could be estimated with reasonable precision, countries with fewer than 20 participants were also excluded. One participant's age was recorded as 5 years; this was treated as a data-entry error and recoded as 50. Final sample characteristics are reported in the Sample Demographics section.
+
+### Instrument
+All participants completed a version of the ADHD Knowledge Questionnaire [@kos2004], which assesses factual knowledge about the prevalence, etiology, symptoms, and treatment of ADHD, as well as common misconceptions about the condition. For each statement, respondents indicate "True," "False," or "Don't know." Our previous study [@auguste_submitted] used the 26-item version adapted for Trinidad & Tobago by @youssef2015 from measures developed by @kos2004 and @sciutto2000, whereas the RMIT data were collected using the original 27-item version. The only substantive difference between the two versions was a single item stating that prolonged use of stimulant medication leads to increased addiction in adulthood. This item was excluded, and all analyses were based on the 26 items common to both versions. @youssef2015 reported good internal consistency for the 26-item version among teachers in Trinidad & Tobago (Cronbach's *α* = .86).
+
+### *Outcome Variable*
+The outcome variable was ADHD knowledge, calculated as the percentage of the 26 common items answered correctly (possible range: 0%–100%). Each correct response received one point; incorrect and "Don't know" responses received no points [@youssef2015]. Missing item responses were not imputed.
+
+### *Predictors*
+**Country of residence** was a categorical predictor with `r n_countries` levels. Country was effect-coded (sum-to-zero contrasts), so each country coefficient represents that country's deviation from the unweighted mean of all country means. Under this coding, the final level (Brazil) does not receive its own coefficient; its deviation equals the negative sum of the other country coefficients.
+
+**Role** was a binary predictor (parent or teacher), dummy-coded with parents as the reference group, so its coefficient represents the difference in knowledge between teachers and parents.
+
+**Age** was self-reported in years and mean-centered (*M* = `r sprintf("%.1f", mean(Complete_Knowledge_high_n$Age, na.rm = TRUE))` years), so that the intercept and lower-order terms in models containing age are interpreted at the sample's mean age. A squared age term was included in M5 (discussed below) to test for a curvilinear relationship.
+
+### Analyses
+***Model Specification:***
+We fit an intercept-only linear model and five increasingly complex substantive models, each adding terms to the previous model. Model-selection choices were informed by the literature and exploratory data analyses. 
+Country was effect-coded (sum-to-zero contrasts), so country coefficients are deviations from the grand mean. Age was mean-centered to facilitate meaningful interpretations of the relevant coefficients. 
+
+***Model Comparison and Selection:***
+Models were compared sequentially using nested *F*-tests, each testing whether a model improved on the model before it. Because nested *F*-tests have high power in large samples, they can detect improvements in fit that are statistically significant but small in magnitude. As such, we also compared the Akaike information criterion (AIC), and the Bayesian information criterion (BIC). BIC penalizes additional parameters more heavily than AIC, so where the two disagreed we gave more weight to BIC, consistent with our aim of identifying the simplest model that adequately described the data. Where an interaction improved fit, we examined it further by estimating the simple slope of age within each country, with Holm correction for multiple comparisons [@holm1979]. Assumptions of the selected model were evaluated using diagnostic plots.
+
+***Software:***
+All analyses were conducted in R (version `r getRversion()`), using the tidyverse, broom, emmeans, performance, and gt packages.
+
+## Results
+### Overview
+
+We first describe the sample, then present exploratory analyses of ADHD knowledge across countries, roles, and age. We then report the comparison of six nested linear models, the selection of a final model, diagnostic checks of that model, and its parameter estimates. In brief, country and role were both associated with ADHD knowledge, and Trinidad & Tobago had the lowest knowledge scores of all countries sampled. Age did not reliably improve the explanation of ADHD knowledge once parsimony was taken into account, so the model containing country and role (M2) was selected as the final model.
+
+
+### Sample Demographics
+The original sample size for this study was *N* = `r n_original` participants, from `r n_countries_original` countries. After removing countries with *N* < 20 participants, the reduced sample size was *N* = `r n`, from `r n_countries` countries. The final sample comprised `r n_male` males, `r n_female` females, and `r n_othergender` participants who identified as neither male nor female. Additional demographics can be seen in @tbl-demographic-table below. 
+
+```{r}
+#| label: tbl-demographic-table
+#| tbl-cap: Sample Demographics
+
+#Clean up: add column totals at end, fix labels, bring mean and sd together
+roles <- Complete_Knowledge_high_n |>
+  count(Country_Residence, Role) |>
+  pivot_wider(names_from = Role, values_from = n, values_fill = 0) 
+
+ages <- Complete_Knowledge_high_n |>
+  group_by(Country_Residence) |>
+  summarise(n       = n(),
+            avg_age = mean(Age, na.rm = TRUE),
+            sd_age  = sd(Age, na.rm = TRUE))  
+
+#Totals row, computed from the full sample (not by averaging country means)
+totals <- Complete_Knowledge_high_n |>
+  summarise(Country_Residence = "Total",
+            parent  = sum(Role == "parent"),
+            teacher = sum(Role == "teacher"),
+            n       = n(),
+            avg_age = mean(Age, na.rm = TRUE),
+            sd_age  = sd(Age, na.rm = TRUE))
+
+demos <- left_join(roles, ages, by = "Country_Residence") |>
+  mutate(Country_Residence = as.character(Country_Residence)) |>    #because "Total" isn't a level of Country_Residence as a factor
+  bind_rows(totals) |>
+  mutate(age = sprintf("%.1f (%.1f)", avg_age, sd_age)) |>
+  select(Country_Residence, parent, teacher, n, age)
+
+demos |>
+  gt() |>
+  tab_spanner(label = "Role", columns = c(parent, teacher)) |>
+  cols_label(Country_Residence = "Country",
+             parent  = "Parents",
+             teacher = "Teachers",
+             n       = "Total N",
+             age     = md("Age, *M* (*SD*)")) |>
+  cols_align(align = "left",   columns = Country_Residence) |>
+  cols_align(align = "center", columns = c(parent, teacher, n, age)) |>
+  tab_style(style = list(cell_text(weight = "bold"),
+                         cell_borders(sides = "top", weight = px(2))),
+            locations = cells_body(rows = Country_Residence == "Total"))
+```
+### Exploratory Data Analysis
+
+```{r}
+#| label: fig-EDA
+#| fig-cap: ADHD Knowledge Distribution
+
+ggplot(Complete_Knowledge_high_n, aes(x = Knowledge_Corr_Percent)) +
+  geom_histogram(
+    aes(y = after_stat(density)),
+    bins = 8,
+    fill = "#669BBC",
+    color = "white",
+    alpha = 0.8
+  ) +
+  geom_density(
+    linewidth = 0.9,
+    color = "#9A3038"
+  ) +
+  labs(
+    x = "ADHD Knowledge Scores (%age)",
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+**ADHD Knowledge:** As seen in @fig-EDA, the distribution of ADHD knowledge scores appear roughly symmetrical (with a left skew) around a mean of `r round(grand_mean, 2)`%. 
+
+```{r}
+#| label: fig-country-and-knowledge
+#| fig-cap: Average ADHD Knowledge Across Countries. \*\*\* *p* < .001 (one-sample *t*-test).
+#| fig-width: 12
+#| fig-height: 6
+
+#Prepping stars for one-sample t-test for each country against the grand mean
+stars <- Complete_Knowledge_high_n |>
+  group_by(Country_Residence) |>
+  summarise(p = t.test(Knowledge_Corr_Percent, mu = grand_mean)$p.value) |>
+  mutate(label = case_when(p < .001 ~ "***",
+                           p < .01  ~ "**",
+                           p < .05  ~ "*",
+                           TRUE     ~ ""))
+
+Complete_Knowledge_high_n |> 
+  ggplot(aes(x = fct_reorder(Country_Residence, Knowledge_Corr_Percent), y = Knowledge_Corr_Percent)) +
+  geom_violin() +
+  geom_jitter(alpha = 0.3, height = 0) +
+  geom_hline(yintercept = grand_mean, linetype = "dashed", linewidth = .75, colour = "grey50") +
+  geom_text(data = stars, aes(x = Country_Residence, y = 95, label = label),
+            inherit.aes = FALSE, size = 5) +
+  labs(x = NULL, y = "Knowledge (% correct)") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(size = 10))
+
+```
+**ADHD Knowledge across countries:** @fig-country-and-knowledge displays the distributions of ADHD Knowledge scores across countries. It also depicts the grand mean (`r round(grand_mean, 2)`%) as the dashed horizontal line, and identifies significant one-sample *t*-tests for each country against the grand mean. Preliminary analysis indicates that there may be significant country effects on ADHD Knowledge. 
+
+```{r}
+#| label: fig-role-and-knowledge
+#| fig-cap: Average ADHD Knowledge Across Roles. \*\*\* *p* < .001 (independent-samples *t*-test).
+
+Complete_Knowledge_high_n |> 
+  ggplot(aes(x = Role, y = Knowledge_Corr_Percent)) +
+  geom_boxplot() +
+  geom_signif(comparisons = list(levels(factor(Complete_Knowledge_high_n$Role))),
+              test = "t.test",
+              map_signif_level = TRUE,
+              tip_length = 0) +
+  labs(x = NULL, y = "Knowledge (% correct)") +
+  scale_x_discrete(labels = str_to_title) +
+  theme_minimal()
+
+```
+**ADHD Knowledge by role** @fig-role-and-knowledge displays the distributions of ADHD Knowledge scores for parents and teachers. As per an independent-samples *t*-test, there appears to be a significant difference in ADHD Knowledge between parents and teachers. 
+
+```{r}
+#| label: fig-age
+#| fig-cap: ADHD Knowledge Across Age
+
+Complete_Knowledge_high_n |> 
+  ggplot(aes(x = Age, y = Knowledge_Corr_Percent)) +
+  geom_jitter(alpha = 0.3, height = 0) +
+  geom_smooth() +  
+  labs(x = "Age", y = "Knowledge (% correct)") +
+  theme_minimal()
+```
+**ADHD Knowledge across Age:** @fig-age depicts the spread of ADHD Knowledge across the age-range of participants in this study. There does not appear to be any discernible relationship between age and knowledge. As such, we considered excluding age from our linear models, however, we thought it prudent to investigate possible interactions with age and our other predictors before doing so.
+
+```{r}
+#| label: fig-age-and-role
+#| fig-cap: ADHD Knowledge Across Age, within Roles
+#| fig-width: 9
+#| fig-height: 4.5
+
+Complete_Knowledge_high_n |>
+  ggplot(aes(x = Age, y = Knowledge_Corr_Percent)) +
+  geom_jitter(alpha = 0.3, height = 0) +
+  geom_smooth() +
+  facet_wrap(~ Role, labeller = as_labeller(c(parent = "Parents", teacher = "Teachers"))) +
+  labs(x = "Age (years)", y = "Knowledge (% correct)") +
+  theme_minimal()
+```
+As seen in @fig-age-and-role, there does not appear to be any discernible relationship between age and knowledge within role. 
+
+```{r}
+#| label: fig-age-and-country
+#| fig-cap: ADHD Knowledge Across Age, within Country
+#| fig-width: 9
+#| fig-height: 4.5
+
+
+Complete_Knowledge_high_n |>
+  ggplot(aes(x = Age, y = Knowledge_Corr_Percent)) +
+  geom_jitter(alpha = 0.3, height = 0) +
+  geom_smooth() +
+  facet_wrap(~Country_Residence) +
+  labs(x = "Age (years)", y = "Knowledge (% correct)") +
+  theme_minimal()
+```
+@fig-age-and-country indicates that the effect of Age on ADHD Knowledge may differ across countries (positive, negative and non-linear). As such, we modeled linear and non-linear interactions between Age and Country in our inferential analyses. 
+
+**Summary of exploratory analyses:** Mean ADHD knowledge across the sample was `r round(grand_mean, 2)`%, with scores clustered toward the upper part of the scale. Knowledge appeared to vary across countries: one-sample *t*-tests suggested that scores in Trinidad & Tobago and India were below the grand mean, while scores in Australia, Canada, the U.S., and the U.K. were above it (@fig-country-and-knowledge). Teachers appeared to have higher knowledge than parents (@fig-role-and-knowledge). There was no apparent overall relationship between age and knowledge, either in the full sample or within roles (@fig-age; @fig-age-and-role), but the direction and shape of the age–knowledge relationship appeared to vary across countries (@fig-age-and-country). These tests were descriptive and uncorrected for multiple comparisons, so they were used only to guide model specification. Together, they motivated a model sequence that began with country (the primary focus of the study), then added role, then age, and finally tested whether the relationship between age and knowledge varied across countries, linearly (M4) and curvilinearly (M5).
+
+### Model Specification and Comparisons
+
+After exploratory analyses, we arrived at the following models in @tbl-model-spec: 
+
+| Model | Formula | Research rationale |
+|:--|:--|:--|
+| M0: Null | `knowledge ~ 1` | Baseline model |
+| M1: Country | `knowledge ~ country` | Knowledge varies across countries |
+| M2: Country + Role | `knowledge ~ role + country` | Role explains additional variation beyond country |
+| M3: Country + Role + Age | `knowledge ~ age + role + country` | Age explains additional variation beyond country and role |
+| M4: Age × Country + Role | `knowledge ~ role + age * country` | The relationship between age and knowledge differs across countries |
+| M5: Age² × Country + Role | `knowledge ~ role + (age + I(age^2)) * country` | The relationship between age and knowledge is curvilinear and differs across countries |
+
+: Nested Linear Models Predicting ADHD Knowledge {#tbl-model-spec}
+
+
+Model fit statistics and nested comparisons are shown in @tbl-mod-comp.
+
+  
+```{r}
+#| label: model specification
+
+#Effect-coding objects
+countries <- levels(Complete_Knowledge_high_n$Country_Residence)
+eff <- contr.sum(length(countries))
+colnames(eff) <- countries[-length(countries)]   # adding column names (except for the last country [Brazil], which has -1s in its contrast row)
+
+#null
+mod0 <- lm(Knowledge_Corr_Percent ~1, 
+           data = Complete_Knowledge_high_n)
+
+#Country
+mod1 <- lm(Knowledge_Corr_Percent ~ Country_Residence, 
+           data = Complete_Knowledge_high_n,
+           contrasts = list(Country_Residence = eff))
+
+#Country + Role
+mod2 <- lm(Knowledge_Corr_Percent ~ Role + Country_Residence, 
+           data = Complete_Knowledge_high_n,
+           contrasts = list(Country_Residence = eff))
+
+#Country + Role + Age
+mod3 <- lm(Knowledge_Corr_Percent ~ Age_centered + Role + Country_Residence, 
+           data = Complete_Knowledge_high_n,
+           contrasts = list(Country_Residence = eff))
+
+#Country + Role + Age + Country*Age
+mod4 <- lm(Knowledge_Corr_Percent ~ Age_centered + Role + Country_Residence + Country_Residence*Age_centered,
+           data = Complete_Knowledge_high_n,
+           contrasts = list(Country_Residence = eff))
+
+#Country + Role + Age + Country*Age + Country*Age2
+mod5 <- lm(Knowledge_Corr_Percent ~ Role + I(Age_centered^2) + Country_Residence + Country_Residence*Age_centered + Country_Residence*I(Age_centered^2),
+           data = Complete_Knowledge_high_n,
+           contrasts = list(Country_Residence = eff))
+```
+
+```{r}
+#| label: mod-comps
+
+mod_comps <- anova(mod0, mod1, mod2, mod3, mod4, mod5)
+performance_comparison <- compare_performance(mod0, mod1, mod2, mod3, mod4, mod5)
+
+
+mod_comps <- mod_comps |>
+  select(Res.Df, Df, F, `Pr(>F)`) |>
+  rename(
+    Residual.df = Res.Df,
+    Nested.Df = Df,
+    Nested.F.stat = F,
+    Nested.p.value = `Pr(>F)`
+  )
+
+
+#glances
+glance0 <- glance(mod0)
+glance1 <- glance(mod1)
+glance2 <- glance(mod2)
+glance3 <- glance(mod3)
+glance4 <- glance(mod4)
+glance5 <- glance(mod5)
+
+#Combining glances into dataframe
+mods <- c("M0: Null",
+          "M1: Country",
+          "M2: Country + Role",
+          "M3: Country + Role + Age",
+          "M4: Country x Age + Role",
+          "M5: Country x Age² + Role"
+          )
+
+glances <- rbind(glance0, 
+                 glance1, 
+                 glance2, 
+                 glance3, 
+                 glance4, 
+                 glance5) |> 
+  cbind(Model = mods) |> 
+  relocate(Model)
+
+comparison_table <- cbind(  #comp table first
+  glances,
+  mod_comps
+)
+
+comparison_table <- comparison_table |>
+  mutate(
+    Delta.R2 = r.squared - lag(r.squared),
+    
+    RMSE = c(
+      sqrt(mean(residuals(mod0)^2)),
+      sqrt(mean(residuals(mod1)^2)),
+      sqrt(mean(residuals(mod2)^2)),
+      sqrt(mean(residuals(mod3)^2)),
+      sqrt(mean(residuals(mod4)^2)),
+      sqrt(mean(residuals(mod5)^2))
+    )
+  ) |>
+  select(
+    Model,
+    r.squared,
+    Delta.R2,
+    adj.r.squared,
+    RMSE,
+    Residual.df,
+    Nested.Df,
+    Nested.F.stat,
+    Nested.p.value,
+    AIC,
+    BIC
+  )
+
+```
+
+```{r}
+#| label: tbl-mod-comp
+#| tbl-cap: Model Comparison Table
+
+comparison_table |>
+  select(
+    Model, r.squared, adj.r.squared, RMSE, Delta.R2,
+    Residual.df, Nested.Df, Nested.F.stat, Nested.p.value, AIC, BIC
+  ) |> 
+  gt() |>
+  cols_label(
+    Model          = "Model",
+    r.squared      = md("*R*²"),
+    adj.r.squared  = md("Adjusted *R*²"),
+    RMSE           = "RMSE",
+    Delta.R2       = md("Δ*R*²"),
+    Residual.df    = "Residual *df*" |> md(),
+    Nested.Df      = "Nested *df*" |> md(),
+    Nested.F.stat  = md("*F*"),
+    Nested.p.value = md("*p*"),
+    AIC            = "AIC",
+    BIC            = "BIC"
+  ) |>
+  # Bounded by 1: 3 decimals, no leading zero
+  fmt(
+    columns = c(r.squared, adj.r.squared, Delta.R2),
+    fns = function(x) no_lead(x, 3)
+  ) |>
+  fmt(
+    columns = Nested.p.value,
+    fns = function(x) ifelse(is.na(x), "—",
+                             ifelse(x < .001, "< .001", no_lead(x, 3)))
+  ) |>
+  # Not bounded by 1: 2 decimals, keep leading zero
+  fmt_number(
+    columns = c(RMSE, Nested.F.stat, AIC, BIC),
+    decimals = 2
+  ) |>
+  sub_missing(
+    columns = c(Nested.Df, Nested.F.stat),
+    missing_text = "—"
+  ) |> 
+  tab_style(
+    style = cell_text(whitespace = "nowrap"),
+    locations = cells_body(columns = Nested.p.value)
+  )
+```
+@tbl-mod-comp shows that the linear interaction model, M4: Country x Age + Role, is a significant improvement on the previous model, *F*(`r comparison_table$Nested.Df[5]`, `r comparison_table$Residual.df[5]`) = `r round(comparison_table$Nested.F.stat[5], 2)`, *p* = `r sub("^0", "", round(comparison_table$Nested.p.value[5], 3))`. It also yields the highest adjusted *R*² = `r sub("^0", "", round(comparison_table$adj.r.squared[5], 3))`. However, M2: Country + Role may be the most parsimonious, as it has a lower BIC (ΔBIC = `r round(comparison_table$BIC[5] - comparison_table$BIC[3], 2)`) than M4: Country x Age + Role. As such, we evaluated the more complex model further, to determine whether its added complexity provided greater insight into the relationship between ADHD knowledge and our predictors.
+
+```{r}
+#| label: fig-age-slopes-country
+#| fig-cap: Simple slopes of age predicting ADHD knowledge by country, estimated from the Age × Country + Role model (M4). Points are slope estimates (change in percent correct per year of age); bars are unadjusted 95% confidence intervals. The dashed line marks a slope of zero.
+
+et <- emtrends(mod4, ~ Country_Residence, var = "Age_centered")
+holm_interact <-  test(et, adjust = "holm")
+
+#the holm-corrected p-values aren't significant, add to model-choice justification but displaying figure of uncorrected estimates with 95%CIs
+
+as.data.frame(et) |>
+  ggplot(aes(x = Age_centered.trend,
+             y = reorder(Country_Residence, Age_centered.trend))) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_pointrange(aes(xmin = lower.CL, xmax = upper.CL)) +
+  labs(x = "Age slope (knowledge % per year)", y = NULL) +
+  theme_minimal()
+```
+The unadjusted 95% confidence intervals (CIs) in @fig-age-slopes-country suggest that the slope of ADHD knowledge on age may differ from zero in South Africa, Canada, Mexico, and Portugal. However, none of these slopes remained statistically significant after Holm correction for multiple comparisons (all adjusted *p*-values > .05). Together with the lower BIC for M2, this suggests that the added complexity of M4: Age × Country + Role is not justified relative to the parsimony of M2: Country + Role. We therefore provisionally selected M2 as the most appropriate model, ran model diagnostics to confirm its suitability, and retained exploratory analyses of M4 to inform future research.
+
+
+### Model Diagnostics
+
+```{r fig.width=10, fig.height=10}
+#| label: fig-mod2-diagnostics
+#| fig-cap: Diagnostic plots for M2 Country + Role
+
+check_model(mod2)
+```
+Model assumptions for M2: Country + Role were evaluated using the diagnostic plots in @fig-mod2-diagnostics, generated with the performance package. Residuals showed no systematic relationship with fitted values, supporting the linearity assumption, and variance was approximately constant across fitted values, with a slight reduction in residual spread at the highest predicted scores. No observations fell outside Cook's distance contours, and leverage values were uniformly low (all *h*~ii~ < .05), indicating that no individual cases unduly influenced the model. Variance inflation factors (VIFs) for country and role were low (VIF~Country~ = `r round(check_collinearity(mod2)$VIF[2], 2)` and VIF~Role~ =`r round(check_collinearity(mod2)$VIF[1], 2)`), indicating no problematic collinearity. The posterior predictive check and quantile–quantile (Q–Q) plot revealed mild negative skew in the residuals: observed knowledge scores clustered more tightly near the upper end of the scale than the model predicted, consistent with a ceiling effect on percent-correct scores. Given the large sample (*N* = `r format(n, big.mark = ",")`), ordinary least squares (OLS) estimates and inferential tests are robust to deviations of this magnitude, and the model was therefore considered adequate.
+
+### Parameter Estimates and Model Performance for M2: Country + Role
+
+```{r}
+#| label: tbl-mod2-estimates
+#| tbl-cap: Parameter estimates of M2 Country + Role
+
+mod2_coefficients <- tidy(
+  mod2,
+  conf.int = TRUE,
+  conf.level = 0.95) |> 
+  mutate(term = term |> 
+           str_remove("Country_Residence") |> 
+           str_replace("Roleteacher", "Role: Teacher") |> 
+           str_replace("\\(Intercept\\)", "Intercept")
+           )
+
+mod2_coefficients |>
+  select(
+    term,
+    estimate,
+    std.error,
+    conf.low,
+    conf.high,
+    p.value
+  ) |>
+  gt() |>
+  cols_label(
+    term = "Predictor",
+    estimate = "Estimate",
+    std.error = "SE",
+    conf.low = "95% CI lower",
+    conf.high = "95% CI upper",
+    p.value = "p"
+  ) |>
+  fmt_number(
+    columns = c(
+      estimate,
+      std.error,
+      conf.low,
+      conf.high
+    ),
+    decimals = 3
+  ) |>
+  fmt(
+    columns = p.value,
+    fns = function(x) {
+      ifelse(
+        x < .001,
+        "< .001",
+        sprintf("%.3f", x)
+      )
+    }
+  )
+```
+As seen in @tbl-mod2-estimates (holding country constant), teachers performed better than parents in their responses to the ADHD Knowledge Questionnaire (*β* = `r sprintf("%.2f", mod2_coefficients$estimate[2])`, 95% CI `r sprintf("%.2f", mod2_coefficients$conf.low[2])`, `r sprintf("%.2f", mod2_coefficients$conf.high[2])`). There were significant country effects as well. Pertaining to the main countries of focus, participants from Canada performed better than the mean country performance on the ADHD Knowledge Questionnaire (*β* = `r sprintf("%.2f", mod2_coefficients$estimate[3])`, 95% CI `r sprintf("%.2f", mod2_coefficients$conf.low[3])`, `r sprintf("%.2f", mod2_coefficients$conf.high[3])`), while participants from Trinidad & Tobago performed markedly lower than the mean country performance (*β* = `r sprintf("%.2f", mod2_coefficients$estimate[4])`, 95% CI `r sprintf("%.2f", mod2_coefficients$conf.high[4])`,  `r sprintf("%.2f", mod2_coefficients$conf.low[4])`). 
+
+```{r}
+#| label: tbl-mod2-performance
+#| tbl-cap: Model performance of M2 Country + Age
+performance_comparison |>
+  filter(Name == "mod2") |> 
+  mutate(Name = "M2: Country + Role") |> 
+  select(
+    Name,
+    R2,
+    R2_adjusted,
+    RMSE
+  ) |>
+  gt() |>
+  cols_label(
+    Name = "Model",
+    R2 = "R²",
+    R2_adjusted = "Adjusted R²",
+    RMSE = "RMSE"
+  ) |>
+  fmt(
+    columns = c(R2, R2_adjusted),
+    fns = \(x) sub("^0", "", sprintf("%.3f", x))
+  ) |>
+  fmt_number(
+    columns = RMSE,
+    decimals = 3
+  )
+```
+As shown in @tbl-mod2-performance, M2: Country + Role explained `r sprintf("%.1f", performance_comparison$R2[performance_comparison$Name == "mod2"] * 100)`% of the variance in ADHD knowledge (*R*² = `r sub("^0", "", sprintf("%.3f", performance_comparison$R2[performance_comparison$Name == "mod2"]))`). The adjusted *R*² (`r sub("^0", "", sprintf("%.3f", performance_comparison$R2_adjusted[performance_comparison$Name == "mod2"]))`) was only slightly lower, indicating that the model's explanatory power was not inflated by the number of predictors. This was comparable to M4 (adjusted *R*² = `r sub("^0", "", sprintf("%.3f", performance_comparison$R2_adjusted[performance_comparison$Name == "mod4"]))`), supporting the choice of the more parsimonious model. The root mean square error (RMSE) was `r sprintf("%.2f", performance_comparison$RMSE[performance_comparison$Name == "mod2"])`, meaning that the model's predictions of knowledge scores were off by approximately `r round(performance_comparison$RMSE[performance_comparison$Name == "mod2"])` percentage points on average.
+
+## Discussion
+The present study set out to determine whether ADHD knowledge among parents and teachers in Trinidad & Tobago is low in a broad sense, or only appeared low in our previous comparison with Canada [@auguste_submitted]. By combining our data with comparable data from RMIT University, we compared ADHD knowledge across `r n_countries` countries, and examined whether knowledge differed by role and age.
+
+### Principal Findings
+
+Consistent with our hypothesis, ADHD knowledge in Trinidad & Tobago was low relative to the other countries sampled. After accounting for role, participants from Trinidad & Tobago scored approximately `r sprintf("%.1f", abs(mod2_coefficients$estimate[mod2_coefficients$term == "Trinidad & Tobago"]))` percentage points below the average of the country means, the lowest of all `r n_countries` countries. Canadian participants, by contrast, scored `r sprintf("%.1f", mod2_coefficients$estimate[mod2_coefficients$term == "Canada"])` percentage points above that average. The gap observed in our previous study therefore appears to reflect both relatively high knowledge in Canada and relatively low knowledge in Trinidad & Tobago, rather than an artifact of comparison with an unusually well-informed country.
+
+Teachers answered approximately `r sprintf("%.1f", mod2_coefficients$estimate[mod2_coefficients$term == "Role: Teacher"])` percentage points more items correctly than parents, after accounting for country. This differs from our previous study, which found no within-country differences between parents and teachers in Trinidad & Tobago or Canada [@auguste_submitted]. The larger and more varied sample in the present study may have provided greater power to detect a role difference. However, because the model assumed that the teacher–parent difference was the same in every country, we cannot say whether this difference holds in Trinidad & Tobago specifically.
+
+Age did not reliably contribute to the explanation of ADHD knowledge. Although allowing the age–knowledge relationship to vary across countries (M4) significantly improved model fit, this improvement did not survive a stricter penalty for model complexity (BIC), and no country's age slope differed from zero after correction for multiple comparisons. This is consistent with previous studies that found no association between age and ADHD knowledge among teachers [@kos2004; @youssef2015]. Overall, the final model containing country and role explained `r sprintf("%.1f", performance_comparison$R2[performance_comparison$Name == "mod2"] * 100)`% of the variance in ADHD knowledge, indicating that most of the variation in knowledge lies between individuals rather than between countries or roles.
+
+### What the Findings Do and Do Not Support
+
+These results support the conclusion that ADHD knowledge among parents and teachers in Trinidad & Tobago is low in a broad comparative sense, addressing the central limitation of our previous study. They are also consistent with @youssef2015, who found that teachers in Trinidad & Tobago answered fewer than half of the knowledge items correctly. Trinidad & Tobago was not alone, however: knowledge in India was also below the cross-country average, suggesting that low ADHD knowledge is not unique to the Caribbean context.
+
+The findings do not show that low knowledge causes ADHD to go undiagnosed in Trinidad & Tobago. This study measured factual knowledge, not whether parents and teachers recognize ADHD-related behaviours in real children, or whether they seek help. Our previous study linked knowledge to how parents and teachers interpret ADHD-related behaviours [@auguste_submitted], but the pathway from knowledge to recognition, referral, and diagnosis remains to be tested directly.
+
+### Limitations
+
+Several limitations qualify these conclusions. First, all country samples were convenience samples, so country means may not represent parents and teachers in each country as a whole. This is especially relevant for countries with small samples, whose estimates are less precise. Second, the "cross-country average" in our models is the average of the `r n_countries` sampled countries, not a global benchmark; a different set of countries would yield a different reference point.
+
+Third, country was partly confounded with data source and recruitment method. Trinidad & Tobago data came only from our study, most other countries came only from the RMIT dataset, and Canadian data came from both. Some of the differences we attribute to country may therefore reflect differences in how participants were recruited. Fourth, role and country were not fully crossed: South Africa contributed no parents, and France, Kenya, and Brazil contributed no teachers. Estimates for these countries rely on the model's assumption that the role difference is constant across countries.
+
+Finally, knowledge scores showed a mild ceiling effect, and the knowledge questionnaire had acceptable but not high internal consistency in this sample (*α* = `r no_lead(knowledge_alpha$total$raw_alpha, 2)`). Women were also overrepresented in the sample, and gender was not modelled.
+
+### Implications and Future Directions
+
+Our findings strengthen the case for targeted ADHD literacy initiatives for parents and teachers in Trinidad & Tobago. @youssef2015 found that teachers in Trinidad & Tobago more often selected "don't know" than an incorrect answer, suggesting uncertainty rather than entrenched misconceptions, which may make knowledge more responsive to education. The higher knowledge among teachers also suggests that parents may be a particularly important audience.
+
+Future research should examine knowledge at the item level, to identify the specific gaps that initiatives in Trinidad & Tobago should address. Studies should also test whether the parent–teacher difference varies across countries, recruit more representative samples, and examine directly whether ADHD knowledge predicts the recognition of ADHD-related behaviours and help-seeking.
+
+### Conclusion
+
+ADHD knowledge among parents and teachers in Trinidad & Tobago was low not only in comparison with Canada, but across a broader set of `r n_countries` countries. Teachers knew more about ADHD than parents, and age did not reliably predict knowledge. Improving ADHD knowledge among parents and teachers in Trinidad & Tobago may be an important step toward timely recognition and support for children with ADHD.
